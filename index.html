@@ -95,6 +95,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .vbox b { font-size: 15px; font-weight: 800; }
 .vbox.waste small { color: var(--v-waste); } .vbox.risk small { color: var(--v-risk); }
 .hint { font-size: 12.5px; color: var(--muted); }
+.carry { font-size: 13px; color: var(--muted); font-weight: 600; }
 
 /* form */
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg); border-radius: 13px; padding: 4px; gap: 4px; }
@@ -220,8 +221,9 @@ input[type="date"].field { -webkit-appearance: none; appearance: none; min-heigh
   <div id="viewMain" class="wrap">
     <section class="card hero" aria-label="Итоги месяца">
       <div class="left">
-        <span class="label">Осталось за месяц</span>
+        <span class="label" id="tLeftLbl">Осталось</span>
         <span class="big num" id="tLeft">0,00 €</span>
+        <span class="carry num" id="tCarry" hidden></span>
       </div>
       <div class="split" id="split" aria-hidden="true"></div>
       <div class="tri num">
@@ -408,6 +410,7 @@ $("submit").onclick = submit;
 let busy = false;
 async function submit() {
   if (busy) return;
+  checkDay();
   const cents = parseAmount($("amount").value);
   if (!(cents > 0)) { showErr("Впиши сумму, например 1,25"); $("amount").focus(); return; }
   if (!state.cat) { showErr("Выбери категорию"); return; }
@@ -484,13 +487,21 @@ function renderMain() {
   const exp = mon.filter(e => e.type === "expense");
   const out = sum(exp);
   const inv = sum(mon.filter(e => e.type === "invest"));
-  const left = inc - out - inv;
+  // money carried over from earlier months: start balance + everything dated before this month
+  const monthStart = state.month + "-01";
+  const earlier = state.entries.filter(e => (e.date || "") < monthStart);
+  const carry = (state.start || 0) + earlier.reduce((s, e) => s + (e.type === "income" ? (e.amount || 0) : -(e.amount || 0)), 0);
+  const hasCarry = state.start !== null || earlier.length > 0;
+  const left = carry + inc - out - inv;
+  $("tLeftLbl").textContent = state.month === todayStr().slice(0, 7) ? "Осталось сейчас" : (state.month < todayStr().slice(0, 7) ? "Осталось на конец месяца" : "Осталось");
   $("tLeft").textContent = fmtS(left);
   $("tLeft").classList.toggle("neg", left < 0);
+  $("tCarry").hidden = !hasCarry;
+  $("tCarry").textContent = "С прошлого месяца: " + fmtS(carry);
   $("tIn").textContent = fmt(inc); $("tOut").textContent = fmt(out); $("tInv").textContent = fmt(inv);
 
   const split = $("split"); split.textContent = "";
-  const base = Math.max(inc, out + inv);
+  const base = Math.max(Math.max(carry, 0) + inc, out + inv);
   if (base > 0) {
     [["s-out", out], ["s-inv", inv], ["s-left", Math.max(left, 0)]].forEach(([cls, v]) => {
       if (v <= 0) return; const i = document.createElement("i"); i.className = cls; i.style.flex = String(v / base); split.appendChild(i);
@@ -633,6 +644,22 @@ function startEdit(e) {
   $("formCard").scrollIntoView({ behavior: "smooth", block: "start" });
   $("amount").focus();
 }
+
+/* ---------- day rollover ---------- */
+// The phone keeps the app in memory: when it comes back on a new day, move the date field and month along.
+let lastToday = todayStr();
+function checkDay() {
+  const t = todayStr();
+  if (t === lastToday) return;
+  const old = lastToday; lastToday = t;
+  if (!state.editing && (!$("date").value || $("date").value === old)) $("date").value = t;
+  if (state.month === old.slice(0, 7)) state.month = t.slice(0, 7);
+  render();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDay(); });
+window.addEventListener("focus", checkDay);
+window.addEventListener("pageshow", checkDay);
+setInterval(checkDay, 60000);
 
 /* ---------- boot ---------- */
 $("date").value = todayStr();
